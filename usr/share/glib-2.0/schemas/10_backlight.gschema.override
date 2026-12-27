@@ -1,0 +1,7 @@
+[eu.medesimo.Libdroid]
+# MTK light HAL (lights.mt6785.so) writes (color & 0xFFF) to
+# /sys/class/leds/lcd-backlight/brightness, while libdroid passes the HIDL
+# LightState color as ARGB grey (0xFFllllll), giving ((level & 0xF) << 8) | level
+# - a sawtooth that jumps to max every 16 steps. The alternate mode passes the
+# level scaled to the sysfs max_brightness (2047 on begonia) directly.
+backlight-max-alternate = 2047
