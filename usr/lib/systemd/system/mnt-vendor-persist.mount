@@ -1,0 +1,14 @@
+[Unit]
+Description=Mount Xiaomi persist partition (begonia)
+DefaultDependencies=no
+Before=local-fs.target
+After=dev-disk-by\x2dpartlabel-persist.device
+
+[Mount]
+What=/dev/disk/by-partlabel/persist
+Where=/mnt/vendor/persist
+Type=ext4
+Options=rw,relatime
+
+[Install]
+WantedBy=local-fs.target
