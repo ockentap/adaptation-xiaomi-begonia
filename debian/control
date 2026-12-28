@@ -22,6 +22,8 @@ Description: adapatation-xiaomi-begonia- meta
 Package: adaptation-xiaomi-begonia-configs
 Architecture: all
 Depends: ${misc:Depends},
+Conflicts: epiphany-browser, epiphany-browser-data, firefox, firefox-esr
+Replaces: epiphany-browser, firefox
 Description: begonia's specific adaptation configs
 
 Package: adaptation-xiaomi-begonia-android
