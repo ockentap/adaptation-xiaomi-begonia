@@ -1,0 +1,5 @@
+[org.gnome.desktop.interface]
+# GNOME Software scroll perf: disabling GTK CSS animations removes per-frame
+# style invalidation/transition work (measured 14.5 -> 18 fps scroll on the
+# Installed list with the screen anim off, GL renderer, big cores).
+enable-animations = false

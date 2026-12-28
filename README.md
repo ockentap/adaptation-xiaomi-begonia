@@ -136,3 +136,4 @@ Cairo renderer's CPU is 86 % in pixman r8g8b8a8_to_b8g8r8a8_premultiplied (forma
 Next: stop the per-event CSS style recomputation in GTK's pick/gesture path (patch GTK, rebuild, re-measure).
 
 * GNOME Software pinned to big cores: `usr/lib/systemd/user/gnome-software.service.d/10-bigcores.conf` (`CPUAffinity=6 7`) — +40% scroll fps measured (10 -> 14.5 fps on the Installed list).
+* GTK animations off: `usr/share/glib-2.0/schemas/10_disable-animations.gschema.override` (`enable-animations = false`) — measured Installed-list scroll 14.5 -> 18 fps (GL renderer, big cores pinned).
