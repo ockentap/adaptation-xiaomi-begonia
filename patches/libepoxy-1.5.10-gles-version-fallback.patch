@@ -1,0 +1,17 @@
+--- a/src/dispatch_common.c
++++ b/src/dispatch_common.c
+@@ -408,9 +408,11 @@ epoxy_internal_gl_version(GLenum version_string, int error_version, int factor)
+     /* Interpret version number */
+     scanf_count = sscanf(version, "%i.%i", &major, &minor);
+     if (scanf_count != 2) {
+-        fprintf(stderr, "Unable to interpret GL_VERSION string: %s\n",
+-                version);
+-        abort();
++        /* Could not parse the version string (empty/garbled glGetString on
++         * GLES contexts, e.g. libhybris/Mali via glvnd).  Returning an
++         * error code here used to abort(); fall back to ES 3.2 instead so
++         * GTK4/GSK's GL renderer can still initialise. */
++        return (factor == 100) ? 320 : 32;
+     }
+ 
+     return factor * major + minor;
