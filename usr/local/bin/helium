@@ -1,0 +1,6 @@
+#!/bin/sh
+# Helium launcher on begonia: make Chromium's ANGLE use the system (libhybris)
+# EGL backend so the GPU (Mali-G76 via /dev/mali0) is used instead of
+# SwiftShader. Needs the libhybris eglGetConfigAttrib fix (GLVND display unwrap)
+# or ANGLE gets no EGL configs ("No suitable EGL configs found").
+exec /opt/helium/helium-wrapper --use-gl=angle --use-angle=gl-egl --ozone-platform=wayland "$@"

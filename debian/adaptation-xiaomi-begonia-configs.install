@@ -7,3 +7,4 @@ usr/lib/systemd/system/* /usr/lib/systemd/system
 usr/lib/adaptation-xiaomi-begonia /usr/lib
 usr/share/* /usr/share
 var/lib/* /var/lib
+usr/local/bin/* /usr/local/bin
