@@ -97,3 +97,11 @@ Organization link: https://github.com/begonia-linux
 * Halhadus (https://github.com/Halhadus) (Main porter)
 
 * rifux (https://github.com/rifux) (Second main porter)
+
+## Notes
+
+* Screen blank: default `idle-delay` is 30 s (`usr/share/glib-2.0/schemas/90_begonia-idle-delay.gschema.override`).
+* Helium: `usr/local/bin/helium` runs Chromium on the x11 ozone platform (Xwayland) with ANGLE `gl-egl` (Mali GPU via libhybris EGL); it is the default browser (`etc/xdg/mimeapps.list`).
+* Colours (red/blue swap): Xwayland runs with GLX disabled (`usr/local/bin/xwayland-noglx` + `etc/environment.d/20-xwayland-noglx.conf`, `WLR_XWAYLAND`) so Chromium uses the standard ARGB visual instead of an RGBA-order one whose presentation Xwayland gets wrong.
+* libhybris: the EGL fixes this relies on (`eglGetConfigAttrib` using the real display, plus the ported x11 EGL platform and `--enable-x11`) live in **https://github.com/ockentap/libhybris**, branch **`begonia/x11-egl`** (based on `droidian/libhybris` `feature/next/lindroid-drm`). Rebuild and ship that branch together with this package for a coherent image.
+* gnome-control-center charge-limit: **https://github.com/ockentap/gnome-control-center**, branch `charge-limit` (upstream PR droidian/gnome-control-center#17).
