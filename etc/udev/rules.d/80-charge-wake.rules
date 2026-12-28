@@ -1,0 +1,2 @@
+# Droidian begonia: turn the screen on when a charger is connected
+SUBSYSTEM=="power_supply", ACTION=="change", ATTR{online}=="1", RUN+="/usr/bin/systemd-run --no-block --collect /usr/bin/charge-wake.sh"
