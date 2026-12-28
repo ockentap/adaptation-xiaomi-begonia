@@ -10,3 +10,4 @@ override_dh_installsystemd:
 	dh_installsystemd -padaptation-xiaomi-begonia-configs --name=firstrun firstrun.service --no-start
 	dh_installsystemd -padaptation-xiaomi-begonia-configs --name=wmt-ap wmt-ap.service --no-start
 	dh_installsystemd -padaptation-xiaomi-begonia-configs --name=battery-cap battery-cap.service --no-start
+	dh_installsystemd -padaptation-xiaomi-begonia-configs --name=begonia-mobile-net begonia-mobile-net.service --no-start
