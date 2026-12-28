@@ -1,0 +1,4 @@
+[org.gnome.desktop.session]
+# Default screen blank timeout on a phone: blank after 30 s of input inactivity
+# (Settings -> Power -> Screen Blank / org.gnome.desktop.session idle-delay).
+idle-delay = 30
