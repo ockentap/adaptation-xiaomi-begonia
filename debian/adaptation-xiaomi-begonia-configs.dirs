@@ -28,4 +28,4 @@
 /mnt/vendor/protect_s
 /var/lib/bluetooth
 /var/lib/lxc/android
-
+/etc/xdg
