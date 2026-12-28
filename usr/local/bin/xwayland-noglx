@@ -1,0 +1,8 @@
+#!/bin/sh
+# Xwayland wrapper for begonia: disable the GLX extension.
+# Xwayland's GLX visual picker hands Chromium (ozone x11) a depth-32 visual whose
+# red_mask is 0xff (RGBA byte order, e.g. 0x1a0 on this Xwayland); Xwayland then
+# presents that window buffer as plain BGRA, swapping red and blue everywhere.
+# Without GLX, Chromium falls back to the standard ARGB visual (0x47) and colours
+# are correct.  Pointed at by WLR_XWAYLAND (etc/environment.d/20-xwayland-noglx.conf).
+exec /usr/bin/Xwayland -extension GLX "$@"
