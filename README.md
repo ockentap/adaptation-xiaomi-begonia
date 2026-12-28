@@ -137,3 +137,4 @@ Next: stop the per-event CSS style recomputation in GTK's pick/gesture path (pat
 
 * GNOME Software pinned to big cores: `usr/lib/systemd/user/gnome-software.service.d/10-bigcores.conf` (`CPUAffinity=6 7`) — +40% scroll fps measured (10 -> 14.5 fps on the Installed list).
 * GTK animations off: `usr/share/glib-2.0/schemas/10_disable-animations.gschema.override` (`enable-animations = false`) — measured Installed-list scroll 14.5 -> 18 fps (GL renderer, big cores pinned).
+* `GDK_DISABLE=throttling` in etc/environment.d/10-begonia.conf — GTK ignores the compositor throttling hint (scroll ~17-19 fps with pin+anim-off, vs 15-16 without; within noise but harmless).
