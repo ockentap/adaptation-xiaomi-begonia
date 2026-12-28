@@ -1,0 +1,12 @@
+[Unit]
+Description=Battery charge limit (org.droidian.begonia.power)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/battery-cap.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

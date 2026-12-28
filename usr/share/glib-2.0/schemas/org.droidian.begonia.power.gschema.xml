@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.droidian.begonia.power" path="/org/droidian/begonia/power/">
+    <key name="charge-limit-enabled" type="b">
+      <default>false</default>
+      <summary>Stop charging the battery at the charge limit</summary>
+    </key>
+    <key name="charge-limit" type="i">
+      <default>50</default>
+      <range min="20" max="95"/>
+      <summary>Battery charge limit in percent</summary>
+    </key>
+  </schema>
+</schemalist>
