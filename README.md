@@ -134,3 +134,5 @@ gtk_css_selector_tree_match (CSS style is recomputed during the gesture/pick pat
 CPU pinned to the 2 big cores (taskset -c 6,7) gives ~+40 % (10 -> 14.5 fps). No thermal throttling (27-33 C).
 Cairo renderer's CPU is 86 % in pixman r8g8b8a8_to_b8g8r8a8_premultiplied (format conversion).
 Next: stop the per-event CSS style recomputation in GTK's pick/gesture path (patch GTK, rebuild, re-measure).
+
+* GNOME Software pinned to big cores: `usr/lib/systemd/user/gnome-software.service.d/10-bigcores.conf` (`CPUAffinity=6 7`) — +40% scroll fps measured (10 -> 14.5 fps on the Installed list).
