@@ -1,0 +1,8 @@
+#!/bin/sh
+# MediaTek gen4m wifi defaults to powersave OFF: idle drain measured ~105 mA
+# vs ~30 mA with it on (battery current_now). Enable it whenever wlan0 comes up.
+# Trade-off: adds ~50-60 ms ping latency while idle (beacon-interval sleep);
+# for an always-on device battery life matters more than a lower ping.
+if [ "$1" = "wlan0" ] && [ "$2" = "up" ]; then
+    /usr/sbin/iw dev wlan0 set power_save on
+fi

@@ -1,0 +1,11 @@
+[Unit]
+Description=Create MediaTek wifi AP interface (ap0) for hotspot
+After=lxc@android.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wmt-ap.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -54,7 +54,7 @@ With droidian-camera & gst backend it's working
 
 * Bluetooth: ✔
 
-* Hotspot: ❌ (can work with some fixes)
+* Hotspot: ✔ (AP interface ap0 via /dev/wmtWifi, wmt-ap.service)
 
 * NFC: ✔
 
