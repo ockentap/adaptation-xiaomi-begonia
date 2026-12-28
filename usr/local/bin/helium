@@ -1,6 +1,11 @@
 #!/bin/sh
-# Helium launcher on begonia: make Chromium's ANGLE use the system (libhybris)
-# EGL backend so the GPU (Mali-G76 via /dev/mali0) is used instead of
-# SwiftShader. Needs the libhybris eglGetConfigAttrib fix (GLVND display unwrap)
-# or ANGLE gets no EGL configs ("No suitable EGL configs found").
-exec /opt/helium/helium-wrapper --use-gl=angle --use-angle=gl-egl --ozone-platform=wayland "$@"
+# Helium launcher on begonia.
+# ANGLE + libhybris EGL (gl-egl) so the Mali-G76 GPU is used instead of
+# SwiftShader; needs the libhybris eglGetConfigAttrib fix and the x11 EGL
+# platform.
+# Ozone platform x11 (via Xwayland): the wayland ozone path renders Shorts at
+# ~5 fps on this port even with GPU raster; x11 reaches ~25 fps.
+: "${DISPLAY:=:0}"
+: "${EGL_PLATFORM:=x11}"
+export DISPLAY EGL_PLATFORM
+exec /opt/helium/helium-wrapper --use-gl=angle --use-angle=gl-egl --ozone-platform=x11 "$@"
