@@ -1,0 +1,11 @@
+[Unit]
+Description=Battery charge limit (early boot, cached settings)
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/battery-cap.sh early
+
+[Install]
+WantedBy=multi-user.target

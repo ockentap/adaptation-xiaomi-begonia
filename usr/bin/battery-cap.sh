@@ -17,18 +17,26 @@
 # charging_current_limit = 0 and dual_swchg_turn_on_charging() then sets
 # chg1_enable = chg2_enable = false. The dual-switch charging algorithm
 # re-reads these values on every charger-thread loop (~10 s), so the block
-# sticks (verified: the charger IC stays disabled, current_now ~ 0).
+# sticks (verified: the charger IC stays disabled, Ibat ~ 0).
+#
+# Status flag: battery/input_suspend=1 is written *as well* while blocked.
+# It only calls do_charging(false) once and does NOT hold charging off by
+# itself (mtk_dual_switch_chr_err() recovers to CHR_CC on the next loop when
+# the temperature is normal) -- but it makes the kernel send
+# CHARGER_NOTIFY_ERROR so battery/status reads "Not charging" instead of
+# "Charging". The thermal-limit 0 is what actually blocks.
 #
 # NOT usable for a charge cap:
-#   battery/input_suspend=1  -- charger_manager_set_input_suspend() only calls
-#     do_charging(false) once (state CHR_ERROR); on the next charger-thread
-#     loop mtk_dual_switch_chr_err() sees can_charging && temp normal, sets the
-#     state back to CHR_CC and dual_swchg_turn_on_charging() re-enables the
-#     charger within ~10 s. (That is why the battery kept charging to 100 %.)
 #   battery/charge_control_limit (0..16) -- read-only (0444, property_is_writeable
 #     only allows input_suspend) thermal mitigation level (system_temp_level);
 #     it picks an input-current cap from the DTS thermal-mitigation tables
 #     (1 = highest cap ... 15 = lowest; 0 = no limit), it never stops charging.
+#
+# Early boot: /var/lib/battery-cap/last stores "en lim" from the session.
+# battery-cap-early.service runs this script with "early" before the user
+# session (and the GSettings bus it needs) is up, so a charge that was
+# capped before shutdown stays capped from the first second after boot --
+# otherwise the phone charges for ~2 min until battery-cap.service starts.
 CHG=/sys/devices/platform/charger
 BAT=/sys/class/power_supply/battery
 USER_NAME=${CHARGE_CAP_USER:-droidian}
@@ -36,6 +44,8 @@ UID_=$(id -u "$USER_NAME" 2>/dev/null)
 SCHEMA=org.droidian.begonia.power
 STATE=/run/battery-cap.state
 SAVED=/run/battery-cap.saved
+CONF_DIR=/var/lib/battery-cap
+CONF=$CONF_DIR/last
 NODES="chg1_current chg2_current input_current"
 
 gs() {
@@ -48,6 +58,13 @@ write_all() {
   for n in $NODES; do
     [ -w "$CHG/$n" ] && echo "$1" > "$CHG/$n"
   done
+}
+
+is_plugged() {
+  for p in ac/online usb/online; do
+    [ "$(cat /sys/class/power_supply/$p 2>/dev/null)" = 1 ] && return 0
+  done
+  return 1
 }
 
 # remember the limits we replace so we can restore them (normally all -1)
@@ -81,18 +98,51 @@ block() {
     echo blocked > $STATE
   }
   write_all 0
+  echo 1 > $BAT/input_suspend 2>/dev/null   # makes battery/status = Not charging
 }
 
 unblock() {
   if [ "$(cat $STATE 2>/dev/null)" = blocked ]; then
     restore_saved
+    echo 0 > $BAT/input_suspend 2>/dev/null
     echo allowed > $STATE
   fi
 }
 
+# one-shot mode for battery-cap-early.service: no session bus yet, use the
+# cached settings from the last session
+if [ "$1" = early ]; then
+  [ -r "$CONF" ] || { echo "early: no $CONF"; exit 0; }
+  read -r en lim < "$CONF"
+  case "$en" in 1|true|True|TRUE) ;; *) echo "early: disabled ($en)"; exit 0 ;; esac
+  case "$lim" in ''|*[!0-9]*) echo "early: bad limit '$lim'"; exit 0 ;; esac
+  # capacity may still be 0 right after the charger driver probes: retry
+  i=0
+  while [ "$i" -lt 8 ]; do
+    cap=$(cat $BAT/capacity 2>/dev/null)
+    case "$cap" in
+      ''|*[!0-9]*) cap=0 ;;
+    esac
+    [ "$cap" -gt 0 ] && break
+    i=$((i + 1))
+    sleep 1
+  done
+  echo "early: en=$en lim=$lim cap=$cap (waited ${i}s)"
+  # no plugged check here: at this point in boot the charger-type detection
+  # may not have set usb/online yet; blocking while unplugged is harmless
+  if [ "$cap" -ge "$lim" ]; then
+    block
+    echo "early: blocked (lim=$(cat $CHG/chg1_current 2>/dev/null))"
+  fi
+  exit 0
+fi
+
 while :; do
-  # legacy input_suspend from older versions: clear it, it does nothing useful
-  [ "$(cat $BAT/input_suspend 2>/dev/null)" = 1 ] && echo 0 > $BAT/input_suspend
+  # stale legacy flag left over while not blocked
+  if [ "$(cat $BAT/input_suspend 2>/dev/null)" = 1 ] &&
+     [ "$(cat $STATE 2>/dev/null)" != blocked ]; then
+    echo 0 > $BAT/input_suspend
+  fi
 
   en=$(gs charge-limit-enabled)
   lim=$(gs charge-limit)
@@ -101,16 +151,17 @@ while :; do
   lim=${lim:-50}
   case "$lim" in ''|*[!0-9]*) lim=50 ;; esac
 
+  if [ "$(cat $CONF 2>/dev/null)" != "$en $lim" ]; then
+    mkdir -p "$CONF_DIR" 2>/dev/null
+    echo "$en $lim" > "$CONF" 2>/dev/null
+  fi
+
   cap=$(cat $BAT/capacity 2>/dev/null)
-  plugged=0
-  for p in ac/online usb/online; do
-    [ "$(cat /sys/class/power_supply/$p 2>/dev/null)" = 1 ] && plugged=1
-  done
   res=$((lim - 5))
 
   if [ "$en" != 1 ]; then
     unblock
-  elif [ "$plugged" = 1 ] && [ "${cap:-0}" -ge "$lim" ]; then
+  elif is_plugged && [ "${cap:-0}" -ge "$lim" ]; then
     block
   elif [ "${cap:-0}" -le "$res" ]; then
     unblock
