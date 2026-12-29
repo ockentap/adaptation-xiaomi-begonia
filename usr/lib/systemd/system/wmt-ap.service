@@ -2,10 +2,13 @@
 Description=Create MediaTek wifi AP interface (ap0) for hotspot
 After=lxc@android.service
 
+# Manual start only: writing "AP" to /dev/wmtWifi switches the wifi chip to
+# AP mode, which kills the station interface (wlan0 stops scanning/associating)
+# and the phone loses its wifi-client connection (seen after reboot: booted
+# into AP mode + Phosh Hotspot profile on ap0/wlan0, no LAN access).
+# Start this before turning on the hotspot in GNOME; `echo STA > /dev/wmtWifi`
+# returns the chip to station mode. Do not enable at boot.
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/wmt-ap.sh
 RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target

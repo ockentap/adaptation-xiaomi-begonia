@@ -54,7 +54,7 @@ With droidian-camera & gst backend it's working
 
 * Bluetooth: ✔
 
-* Hotspot: ✔ (AP interface ap0 via /dev/wmtWifi, wmt-ap.service)
+* Hotspot: ✔ (AP interface ap0 via `echo AP > /dev/wmtWifi`, `wmt-ap.service`; manual start only — start it before turning the GNOME hotspot on, `echo STA > /dev/wmtWifi` returns to wifi-client. Don't enable at boot: AP mode kills wlan0 station mode, and the phone booted into AP mode + the autoconnecting Phosh Hotspot profile with no LAN access.)
 
 * NFC: ✔
 
