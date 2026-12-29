@@ -153,3 +153,5 @@ Applied on top of gtk-4.24.2 (+ meson release build, `ninja -C build -j8`), run 
 
 Scroll median after the GSK cache: ~19.5-20.7 ms in 2 of 3 runs (frame_end work 9-18 ms)
 vs 31-33 ms before.
+
+See also: `docs/gnome-software-scroll-2026-12-29.md` — full investigation report (GTK patches, measurements, dead ends, open leads).
