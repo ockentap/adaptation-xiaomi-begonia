@@ -9,6 +9,10 @@
 # Mechanism: the MTK charger thermal current-limit nodes
 #   /sys/devices/platform/charger/{chg1_current,chg2_current,input_current}
 # are uA limits written in hex; 0xFFFFFFFF (-1) = unlimited.
+# NOTE: the store handler does kstrtouint(buf, 16, &reg) and ignores the
+# return value, so writing the decimal string "4294967295" overflows
+# 0xFFFFFFFF (ERANGE -> reg stays 0) and BLOCKS charging. Always write hex
+# "ffffffff" to unlimit.
 # Writing 0 makes dual_swchg_select_charging_current_limit() compute
 # charging_current_limit = 0 and dual_swchg_turn_on_charging() then sets
 # chg1_enable = chg2_enable = false. The dual-switch charging algorithm
@@ -60,11 +64,14 @@ save_current() {
 restore_saved() {
   if [ -s "$SAVED" ]; then
     while read -r n v; do
-      [ -w "$CHG/$n" ] && echo "$v" > "$CHG/$n"
+      [ "$v" = 0 ] && v=4294967295
+      hex=$(printf '%x' "$v" 2>/dev/null)
+      [ -n "$hex" ] || hex=ffffffff
+      [ -w "$CHG/$n" ] && echo "$hex" > "$CHG/$n"
     done < "$SAVED"
     rm -f "$SAVED"
   else
-    write_all 4294967295
+    write_all ffffffff
   fi
 }
 
