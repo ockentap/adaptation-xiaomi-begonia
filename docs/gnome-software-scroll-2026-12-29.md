@@ -60,6 +60,10 @@ sudo ~/bin/vswipe3 1 1500 600 ; sudo ~/bin/vswipe3 1 600 1500
 grep -oE 'interval=[0-9.]+' /tmp/run.log | tail -120 | cut -d= -f2
 ```
 
+**Screen burn-in safety (standing rule):** turn the panel off between test rounds and during
+breaks — `sudo sh -c 'echo 0 > /sys/class/leds/lcd-backlight/brightness'`; wake only for the next
+measurement. Do not leave the AMOLED lit with static UI while analysing.
+
 Note: `LD_LIBRARY_PATH=... GDK_DEBUG=frames ... gnome-software` started over ssh does
 **not** have `/etc/environment.d/*` (`__EGL_VENDOR_LIBRARY_FILENAMES`,
 `HYBRIS_LD_LIBRARY_PATH`, `GDK_DISABLE=throttling`). Exporting them made no difference
