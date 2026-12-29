@@ -1,0 +1,508 @@
+--- gtk/gtkwidget.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gtk/gtkwidget.c	2026-12-29 16:00:32.253338499 +0100
+@@ -2453,6 +2453,7 @@
+   priv->name = NULL;
+   priv->user_alpha = 255;
+   priv->parent = NULL;
++  priv->limit_widget = NULL;
+   priv->first_child = NULL;
+   priv->last_child = NULL;
+   priv->prev_sibling = NULL;
+@@ -2751,6 +2752,7 @@
+     }
+   old_prev_sibling = priv->prev_sibling;
+   priv->parent = NULL;
++  priv->limit_widget = NULL;
+   priv->prev_sibling = NULL;
+   priv->next_sibling = NULL;
+ 
+@@ -6345,6 +6347,7 @@
+   gtk_widget_push_verify_invariants (widget);
+ 
+   priv->parent = parent;
++  priv->limit_widget = NULL;
+ 
+   if (previous_sibling)
+     {
+@@ -7750,6 +7753,7 @@
+                   G_OBJECT_TYPE_NAME (widget), widget,
+                   G_OBJECT_TYPE_NAME (priv->parent), priv->parent);
+       priv->parent = NULL;
++  priv->limit_widget = NULL;
+     }
+ 
+   while (priv->paintables)
+@@ -13589,6 +13593,7 @@
+     return;
+ 
+   priv->limit_events = limit_events;
++  priv->limit_widget = NULL;
+   g_object_notify_by_pspec (G_OBJECT (widget), widget_props[PROP_LIMIT_EVENTS]);
+ }
+ 
+@@ -13609,3 +13614,21 @@
+ 
+   return priv->limit_events;
+ }
++
++/* cached event-limit widget lookup (scroll perf) */
++GtkWidget *
++_gtk_widget_get_limit_widget (GtkWidget *widget)
++{
++  GtkWidgetPrivate *priv = gtk_widget_get_instance_private (widget);
++
++  if (priv->limit_widget)
++    return priv->limit_widget;
++
++  if (GTK_IS_NATIVE (widget) || priv->limit_events)
++    return priv->limit_widget = widget;
++
++  if (priv->parent)
++    return priv->limit_widget = _gtk_widget_get_limit_widget (priv->parent);
++
++  return NULL;
++}
+--- gtk/gtkwidgetprivate.h	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gtk/gtkwidgetprivate.h	2026-12-29 16:24:28.647650840 +0100
+@@ -83,6 +83,8 @@
+   guint can_target            : 1;
+   guint limit_events          : 1;
+ 
++  GtkWidget *limit_widget;
++
+   /* Queue-resize related flags */
+   guint resize_queued         : 1; /* queue_resize() has been called but no get_preferred_size() yet */
+   guint alloc_needed          : 1; /* this widget needs a size_allocate() call */
+@@ -114,6 +116,7 @@
+ #ifdef G_ENABLE_CONSISTENCY_CHECKS
+   /* Number of gtk_widget_push_verify_invariants () */
+   guint8 verifying_invariants_count;
++
+ #endif
+ 
+   int width_request;
+@@ -474,4 +477,6 @@
+ void gtk_widget_set_accessible_role (GtkWidget        *self,
+                                      GtkAccessibleRole role);
+ 
++GtkWidget *_gtk_widget_get_limit_widget (GtkWidget *widget);
++
+ G_END_DECLS
+--- gtk/gtkeventcontroller.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gtk/gtkeventcontroller.c	2026-12-29 16:25:27.436961948 +0100
+@@ -263,10 +263,10 @@
+ static GtkWidget *
+ get_event_limit (GtkWidget *widget)
+ {
+-  while (widget && !is_event_limit (widget))
+-    widget = _gtk_widget_get_parent (widget);
++  if (widget == NULL)
++    return NULL;
+ 
+-  return widget;
++  return _gtk_widget_get_limit_widget (widget);
+ }
+ 
+ static gboolean
+--- gsk/gskrendernodeprivate.h	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskrendernodeprivate.h	2026-12-29 17:41:13.172560671 +0100
+@@ -180,3 +180,14 @@
+ const GskGradient * gsk_gradient_node_get_gradient      (const GskRenderNode *node);
+ 
+ G_END_DECLS
++
++/* begonia optimisation: GskRenderNode is the parent of every node type;
++ * cache its class once instead of g_type_parent()+g_type_class_peek() per finalize. */
++static inline GskRenderNodeClass *
++gsk_render_node_parent_class (void)
++{
++  static gsize klass = 0;
++  if (g_once_init_enter (&klass))
++    g_once_init_leave (&klass, (gsize) g_type_class_ref (GSK_TYPE_RENDER_NODE));
++  return (GskRenderNodeClass *) (gpointer) klass;
++}
+--- gsk/gskarithmeticnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskarithmeticnode.c	2026-12-29 17:41:30.360644092 +0100
+@@ -57,7 +57,7 @@
+ gsk_arithmetic_node_finalize (GskRenderNode *node)
+ {
+   GskArithmeticNode *self = (GskArithmeticNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_ARITHMETIC_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->first);
+   gsk_render_node_unref (self->second);
+--- gsk/gskblendnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskblendnode.c	2026-12-29 17:41:30.364644111 +0100
+@@ -93,7 +93,7 @@
+ gsk_blend_node_finalize (GskRenderNode *node)
+ {
+   GskBlendNode *self = (GskBlendNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_BLEND_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gdk_color_state_unref (self->color_state);
+   gsk_render_node_unref (self->bottom);
+--- gsk/gskblurnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskblurnode.c	2026-12-29 17:41:30.368644130 +0100
+@@ -43,7 +43,7 @@
+ gsk_blur_node_finalize (GskRenderNode *node)
+ {
+   GskBlurNode *self = (GskBlurNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_BLUR_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskbordernode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskbordernode.c	2026-12-29 17:41:30.372644149 +0100
+@@ -51,7 +51,7 @@
+ gsk_border_node_finalize (GskRenderNode *node)
+ {
+   GskBorderNode *self = (GskBorderNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_BORDER_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   for (int i = 0; i < 4; i++)
+     gdk_color_finish (&self->border_color[i]);
+--- gsk/gskcaironode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcaironode.c	2026-12-29 17:41:30.380644187 +0100
+@@ -41,7 +41,7 @@
+ gsk_cairo_node_finalize (GskRenderNode *node)
+ {
+   GskCairoNode *self = (GskCairoNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_CAIRO_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   if (self->surface)
+     cairo_surface_destroy (self->surface);
+--- gsk/gskclipnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskclipnode.c	2026-12-29 17:41:30.388644225 +0100
+@@ -46,7 +46,7 @@
+ gsk_clip_node_finalize (GskRenderNode *node)
+ {
+   GskClipNode *self = (GskClipNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_CLIP_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskcolormatrixnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcolormatrixnode.c	2026-12-29 17:41:30.392644244 +0100
+@@ -47,7 +47,7 @@
+ gsk_color_matrix_node_finalize (GskRenderNode *node)
+ {
+   GskColorMatrixNode *self = (GskColorMatrixNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_COLOR_MATRIX_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskcolornode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcolornode.c	2026-12-29 17:41:30.396644263 +0100
+@@ -43,7 +43,7 @@
+ gsk_color_node_finalize (GskRenderNode *node)
+ {
+   GskColorNode *self = (GskColorNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_COLOR_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gdk_color_finish (&self->color);
+ 
+--- gsk/gskcomponenttransfernode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcomponenttransfernode.c	2026-12-29 17:41:30.400644282 +0100
+@@ -48,7 +48,7 @@
+ gsk_component_transfer_node_finalize (GskRenderNode *node)
+ {
+   GskComponentTransferNode *self = (GskComponentTransferNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_COMPONENT_TRANSFER_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   gdk_color_state_unref (self->color_state);
+--- gsk/gskcompositenode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcompositenode.c	2026-12-29 17:41:30.404644301 +0100
+@@ -165,7 +165,7 @@
+ gsk_composite_node_finalize (GskRenderNode *node)
+ {
+   GskCompositeNode *self = (GskCompositeNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_COMPOSITE_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   gsk_render_node_unref (self->mask);
+--- gsk/gskconicgradientnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskconicgradientnode.c	2026-12-29 17:41:30.404644301 +0100
+@@ -49,7 +49,7 @@
+ gsk_conic_gradient_node_finalize (GskRenderNode *node)
+ {
+   GskConicGradientNode *self = (GskConicGradientNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_CONIC_GRADIENT_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_gradient_clear (&self->gradient);
+ 
+--- gsk/gskcontainernode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcontainernode.c	2026-12-29 17:41:30.408644320 +0100
+@@ -50,7 +50,7 @@
+ gsk_container_node_finalize (GskRenderNode *node)
+ {
+   GskContainerNode *container = (GskContainerNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_CONTAINER_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   for (guint i = 0; i < container->n_children; i++)
+     gsk_render_node_unref (container->children[i]);
+--- gsk/gskcopynode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcopynode.c	2026-12-29 17:41:30.416644358 +0100
+@@ -45,7 +45,7 @@
+ gsk_copy_node_finalize (GskRenderNode *node)
+ {
+   GskCopyNode *self = (GskCopyNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_COPY_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskcrossfadenode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskcrossfadenode.c	2026-12-29 17:41:30.424644396 +0100
+@@ -51,7 +51,7 @@
+ gsk_cross_fade_node_finalize (GskRenderNode *node)
+ {
+   GskCrossFadeNode *self = (GskCrossFadeNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_CROSS_FADE_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->start);
+   gsk_render_node_unref (self->end);
+--- gsk/gskdebugnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskdebugnode.c	2026-12-29 17:41:30.436644453 +0100
+@@ -44,7 +44,7 @@
+ gsk_debug_node_finalize (GskRenderNode *node)
+ {
+   GskDebugNode *self = (GskDebugNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_DEBUG_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   g_free (self->message);
+--- gsk/gskdisplacementnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskdisplacementnode.c	2026-12-29 17:41:30.440644472 +0100
+@@ -61,7 +61,7 @@
+ gsk_displacement_node_finalize (GskRenderNode *node)
+ {
+   GskDisplacementNode *self = (GskDisplacementNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_DISPLACEMENT_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   gsk_render_node_unref (self->displacement);
+--- gsk/gskfillnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskfillnode.c	2026-12-29 17:41:30.444644491 +0100
+@@ -50,7 +50,7 @@
+ gsk_fill_node_finalize (GskRenderNode *node)
+ {
+   GskFillNode *self = (GskFillNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_FILL_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   gsk_path_unref (self->path);
+--- gsk/gskglshadernode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskglshadernode.c	2026-12-29 17:41:30.448644510 +0100
+@@ -48,7 +48,7 @@
+ gsk_gl_shader_node_finalize (GskRenderNode *node)
+ {
+   GskGLShaderNode *self = (GskGLShaderNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_GL_SHADER_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   for (guint i = 0; i < self->n_children; i++)
+     gsk_render_node_unref (self->children[i]);
+--- gsk/gskinsetshadownode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskinsetshadownode.c	2026-12-29 17:41:30.456644548 +0100
+@@ -48,7 +48,7 @@
+ gsk_inset_shadow_node_finalize (GskRenderNode *node)
+ {
+   GskInsetShadowNode *self = (GskInsetShadowNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_INSET_SHADOW_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gdk_color_finish (&self->color);
+ 
+--- gsk/gskisolationnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskisolationnode.c	2026-12-29 17:41:30.456644548 +0100
+@@ -53,7 +53,7 @@
+ gsk_isolation_node_finalize (GskRenderNode *node)
+ {
+   GskIsolationNode *self = (GskIsolationNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_ISOLATION_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gsklineargradientnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gsklineargradientnode.c	2026-12-29 17:41:30.460644567 +0100
+@@ -72,7 +72,7 @@
+ gsk_linear_gradient_node_finalize (GskRenderNode *node)
+ {
+   GskLinearGradientNode *self = (GskLinearGradientNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_LINEAR_GRADIENT_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_gradient_clear (&self->gradient);
+ 
+--- gsk/gskmasknode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskmasknode.c	2026-12-29 17:41:30.464644586 +0100
+@@ -54,7 +54,7 @@
+ gsk_mask_node_finalize (GskRenderNode *node)
+ {
+   GskMaskNode *self = (GskMaskNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_MASK_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->source);
+   gsk_render_node_unref (self->mask);
+--- gsk/gskopacitynode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskopacitynode.c	2026-12-29 17:41:30.468644605 +0100
+@@ -43,7 +43,7 @@
+ gsk_opacity_node_finalize (GskRenderNode *node)
+ {
+   GskOpacityNode *self = (GskOpacityNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_OPACITY_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskoutsetshadownode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskoutsetshadownode.c	2026-12-29 17:41:30.472644624 +0100
+@@ -50,7 +50,7 @@
+ gsk_outset_shadow_node_finalize (GskRenderNode *node)
+ {
+   GskOutsetShadowNode *self = (GskOutsetShadowNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_OUTSET_SHADOW_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gdk_color_finish (&self->color);
+ 
+--- gsk/gskradialgradientnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskradialgradientnode.c	2026-12-29 17:41:30.496644738 +0100
+@@ -62,7 +62,7 @@
+ gsk_radial_gradient_node_finalize (GskRenderNode *node)
+ {
+   GskRadialGradientNode *self = (GskRadialGradientNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_RADIAL_GRADIENT_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_gradient_clear (&self->gradient);
+ 
+--- gsk/gskrepeatnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskrepeatnode.c	2026-12-29 17:41:30.516644833 +0100
+@@ -46,7 +46,7 @@
+ gsk_repeat_node_finalize (GskRenderNode *node)
+ {
+   GskRepeatNode *self = (GskRepeatNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_REPEAT_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskroundedclipnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskroundedclipnode.c	2026-12-29 17:41:30.520644852 +0100
+@@ -45,7 +45,7 @@
+ gsk_rounded_clip_node_finalize (GskRenderNode *node)
+ {
+   GskRoundedClipNode *self = (GskRoundedClipNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_ROUNDED_CLIP_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskshadownode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskshadownode.c	2026-12-29 17:41:30.524644871 +0100
+@@ -51,7 +51,7 @@
+ gsk_shadow_node_finalize (GskRenderNode *node)
+ {
+   GskShadowNode *self = (GskShadowNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_SHADOW_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+ 
+--- gsk/gskstrokenode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskstrokenode.c	2026-12-29 17:41:30.528644890 +0100
+@@ -52,7 +52,7 @@
+ gsk_stroke_node_finalize (GskRenderNode *node)
+ {
+   GskStrokeNode *self = (GskStrokeNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_STROKE_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   gsk_path_unref (self->path);
+--- gsk/gsksubsurfacenode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gsksubsurfacenode.c	2026-12-29 17:41:30.532644909 +0100
+@@ -50,7 +50,7 @@
+ gsk_subsurface_node_finalize (GskRenderNode *node)
+ {
+   GskSubsurfaceNode *self = (GskSubsurfaceNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_SUBSURFACE_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   g_clear_object (&self->subsurface);
+--- gsk/gsktextnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gsktextnode.c	2026-12-29 17:41:30.536644928 +0100
+@@ -53,7 +53,7 @@
+ gsk_text_node_finalize (GskRenderNode *node)
+ {
+   GskTextNode *self = (GskTextNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_TEXT_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   g_object_unref (self->font);
+   g_object_unref (self->fontmap);
+--- gsk/gsktexturenode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gsktexturenode.c	2026-12-29 17:41:30.536644928 +0100
+@@ -52,7 +52,7 @@
+ gsk_texture_node_finalize (GskRenderNode *node)
+ {
+   GskTextureNode *self = (GskTextureNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_TEXTURE_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   g_clear_object (&self->texture);
+ 
+--- gsk/gsktexturescalenode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gsktexturescalenode.c	2026-12-29 17:41:30.540644947 +0100
+@@ -49,7 +49,7 @@
+ gsk_texture_scale_node_finalize (GskRenderNode *node)
+ {
+   GskTextureScaleNode *self = (GskTextureScaleNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_TEXTURE_SCALE_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   g_clear_object (&self->texture);
+ 
+--- gsk/gsktransformnode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gsktransformnode.c	2026-12-29 17:41:30.544644966 +0100
+@@ -68,7 +68,7 @@
+ gsk_transform_node_finalize (GskRenderNode *node)
+ {
+   GskTransformNode *self = (GskTransformNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_TRANSFORM_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gsk_render_node_unref (self->child);
+   gsk_transform_unref (self->transform);
+--- gsk/gskturbulencenode.c	2026-11-22 18:37:38.000000000 +0100
++++ /home/droidian/gtk-4.24.2/gsk/gskturbulencenode.c	2026-12-29 17:41:30.548644985 +0100
+@@ -330,7 +330,7 @@
+ gsk_turbulence_node_finalize (GskRenderNode *node)
+ {
+   GskTurbulenceNode *self = (GskTurbulenceNode *) node;
+-  GskRenderNodeClass *parent_class = g_type_class_peek (g_type_parent (GSK_TYPE_TURBULENCE_NODE));
++  GskRenderNodeClass *parent_class = gsk_render_node_parent_class ();
+ 
+   gdk_color_state_unref (self->color_state);
+ 

@@ -138,3 +138,18 @@ Next: stop the per-event CSS style recomputation in GTK's pick/gesture path (pat
 * GNOME Software pinned to big cores: `usr/lib/systemd/user/gnome-software.service.d/10-bigcores.conf` (`CPUAffinity=6 7`) — +40% scroll fps measured (10 -> 14.5 fps on the Installed list).
 * GTK animations off: `usr/share/glib-2.0/schemas/10_disable-animations.gschema.override` (`enable-animations = false`) — measured Installed-list scroll 14.5 -> 18 fps (GL renderer, big cores pinned).
 * `GDK_DISABLE=throttling` in etc/environment.d/10-begonia.conf — GTK ignores the compositor throttling hint (scroll ~17-19 fps with pin+anim-off, vs 15-16 without; within noise but harmless).
+
+### GTK 4.24.2 performance patches (begonia) -- `patches/gtk-4.24.2-begonia-perf.patch`
+
+Applied on top of gtk-4.24.2 (+ meson release build, `ninja -C build -j8`), run with
+`LD_LIBRARY_PATH=/home/droidian/gtk-4.24.2/build/gtk`:
+* `gtk/gtkwidget.c`, `gtk/gtkwidgetprivate.h`, `gtk/gtkeventcontroller.c`: cache the widget's
+  event limit widget (`priv->limit_widget`) instead of walking the parent chain in
+  `get_event_limit()` for every event (invalidated whenever `parent` changes).
+* `gsk/gskrendernodeprivate.h` + 35 `gsk/*node.c`: `gsk_render_node_parent_class()` caches
+  `GskRenderNode`'s class (g_once + g_type_class_ref) instead of
+  `g_type_class_peek (g_type_parent (GSK_TYPE_...))` in every node finalizer
+  (was ~14 % of samples in `g_type_parent@plt`).
+
+Scroll median after the GSK cache: ~19.5-20.7 ms in 2 of 3 runs (frame_end work 9-18 ms)
+vs 31-33 ms before.
