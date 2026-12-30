@@ -174,3 +174,97 @@ Pre-patch hot spots that were fixed: `g_type_parent@plt` 13.9 %,
   `bench/vswipe3` build: `gcc -O2 -o ~/bin/vswipe3 vswipe.c`.
 - GTK source tarball `~/gtk424.tar.xz` on the phone; gtk-4.24.2 tree left in
   `/home/droidian/gtk-4.24.2` (patched, release build).
+
+---
+
+## Battery charge limit / charging diagnostics (2026-12-30)
+
+For the always-on "server" role: `org.droidian.begonia.power` `charge-limit-enabled` /
+`charge-limit` (GNOME Settings Power panel, `gnome-control-center` branch `charge-limit`),
+implemented in `usr/bin/battery-cap.sh`. All charging logic is kernel-side
+(`mtk_charger.c` + `mtk_dual_switch_charging.c`; MT6360 primary charger i2c 5-0034,
+smb1351 parallel/BC1.2 i2c 8-001d; PE/PE20/PE40/PD in the kernel) — no Android
+userspace blob / health HAL is involved on Droidian.
+
+### Dead ends (do not use for a cap)
+
+- `battery/charge_control_limit` (0..16) is **not a percentage limit**. It is
+  `system_temp_level` (`charger_manager_get_prop_system_temp_level()`): 0 = no limit,
+  1..15 = an input-current cap step from the DTS `qcom,thermal-mitigation-{dcp,qc3,qc2,pd-base}`
+  tables (`begonia-mt6785.dtsi`: dcp 1.8 A→1.0 A, pd-base 3.0 A→0.525 A), 16 = array length
+  (`charge_control_limit_max`; index 16 is out of bounds). It is also read-only:
+  `property_is_writeable()` returns 1 only for `input_suspend` → `echo > charge_control_limit`
+  gets "Permission denied" even as root. It can only slow charging, never stop it.
+- `battery/input_suspend=1` alone does NOT hold charging off. `charger_manager_set_input_suspend()`
+  calls `do_charging(false)` once: `_disable_all_charging` + state `CHR_ERROR` +
+  `CHARGER_NOTIFY_ERROR`. On the next charger-thread loop (≤10 s) `mtk_dual_switch_chr_err()`
+  sees `can_charging && temp normal` (sw_jeita) → state back to `CHR_CC` →
+  `dual_swchg_turn_on_charging()` re-enables chg1. That is why the battery went 78 → 100 %
+  with `input_suspend=1`. (Also `usb/online` reads 0 while `input_suspend=1`:
+  `mt_usb_get_property` returns ONLINE=1 only for STANDARD_HOST/CHARGING_HOST && !input_suspend.)
+- Plug detection: `usb/present` is always 1 — the old script's "plugged" test was broken and
+  left `input_suspend=1` on battery too. Use `ac/online` + `usb/online`.
+
+### Working mechanism (`battery-cap.sh`, commits 189d627, 8d04805, 682ea33, 8b2ec57)
+
+- `sysfs /sys/devices/platform/charger/{chg1_current,chg2_current,input_current}` =
+  `chg{1,2}_data.thermal_charging_current_limit` / `thermal_input_current_limit`, µA,
+  written in **hex** (`kstrtouint(buf, 16, &reg)`; the return value is ignored and `reg`
+  keeps 0 on parse error → the decimal string `4294967295` overflows 0xFFFFFFFF → 0 →
+  stays blocked. To unlimit write `ffffffff`).
+- Write 0 → `dual_swchg_select_charging_current_limit()` sees
+  `thermal_charging_current_limit != -1` and `< charging_current_limit` → 0 → below
+  `ichg_min` → `charging_current_limit = 0` → `dual_swchg_turn_on_charging()` sets
+  `chg1_enable = chg2_enable = false` (dmesg `chg1's aicr is set to 0mA, turn off`,
+  `chg1:0 chg2:0`). The limits are re-read on every charger-thread loop → the block holds
+  until restored. Block = write 0 to all three; unblock = restore the saved values
+  (normally `ffffffff`); state + saved values in `/run`.
+- Status: the kernel still reports `battery/status = Charging` while blocked unless a
+  `CHARGER_NOTIFY_ERROR` is sent. The script also writes `battery/input_suspend=1` while
+  blocked (status only, not the blocker) → status reads Discharging/Not charging;
+  `unblock()` sets it back to 0.
+- Verified on the charger: limit 50 at 87 % → state blocked, dmesg `turn off` every loop,
+  Ibat ≈ 0 (was ~450 mA on a 5 V SDP source), capacity stayed 87 %; raise limit to 95
+  (or `charge-limit-enabled=false`) → `ffffffff` restored, `chg1:1`, Ibat +368…+452 mA,
+  Vbat rising. Re-blocking at 50 restored the blocked state.
+- Bypass: while blocked the phone still runs off VBUS (VBUS 4.99 V, IBUS ~270 mA,
+  VSYS ~4380 mV) with IBAT ≈ 0 — effective pass-through. A dedicated power-path switch is
+  `/proc/mtk_battery_cmd/en_power_path` (mt6360 powerpath, 1 = enabled).
+- Reboot: `battery-cap.service` needs the user session bus for GSettings → starts at
+  ~114-116 s and the battery charged ~2 min at boot (87→88 %). Added
+  `battery-cap-early.service` (oneshot, `After=local-fs.target`, `Before=multi-user.target`)
+  → `battery-cap.sh early` reads cached `en lim` from `/var/lib/battery-cap/last`, retries
+  `capacity` while 0/-1 (gauge reports -1 until ~27 s) and blocks at ~27.7 s without
+  gsettings. The kernel charger thread starts at ~6.5 s (before userspace), so ~21 s of
+  charging per boot (≈3 mAh, 0.06 %) is unavoidable in userspace. Cap % at boot is the
+  gauge OCV init (87↔88 wobble with identical charge_counter).
+- Boot tests (#1..#4): after the early unit the cap stays blocked from ~27 s
+  (`state=blocked`, `chg1_current=0`, `input_suspend=1`, `status=Discharging`).
+
+### Quick charge works, kernel-side (no shim)
+
+- SDP / computer-port source (`usb type=USB`): 500 mA cap → ~450 mA max; kernel logs
+  `pe40_ready:1 hv:1 en:1 pps:0` (PE4/PD code ready).
+- Real QC1/2/3 adapter test: `CT:4` (STANDARD_CHARGER), `usb/real_type=USB_HVDCP_3`,
+  `get_hvdcp_type: 2`, Vbus stepped 5 V → 6.13-6.37 V, and with the cap unblocked
+  Ibat ≈ 1.65 A (16 491) at Vbat 4.31 V (~10 W). With the cap blocked: Vbus 6.37 V but
+  Ibat ≈ -0.3 A (phone runs on battery).
+- Detection semantics: `usb/online=1` only for STANDARD_HOST/CHARGING_HOST (computer port /
+  CDP); real chargers report `ac/online=1` with `usb/online=0` (and
+  `usb/real_type=USB_DCP/USB_HVDCP/USB_HVDCP_3/USB_PD` once identified). A watcher on
+  `usb online=1 && type!=USB` only fires on a brief CDP re-classification of the server
+  port (false positive seen 04:37); use `ac/online=1`.
+- So QC negotiation (HVDCP via BC1.2 D+/D- on smb1351, MT6360 charger, mtk_charger state
+  machine, PE/PE40/PD) is in the kernel — no vendor blob reverse-engineering needed. If a
+  PD/PPS adapter ever fails to negotiate, the work is in the kernel drivers, not blobs.
+
+### Boot-time wifi regression (fixed f849abf)
+
+- `wmt-ap.service` was enabled at boot → `echo AP > /dev/wmtWifi` switches the chip to AP
+  mode (kills wlan0 station mode), and the autoconnect "Phosh Hotspot" profile on ap0
+  grabbed it → phone sat on its own 10.42.1.1 hotspot, no LAN.
+- Fix: `wmt-ap.service` manual-start-only (no `[Install]`, disabled on phone), Phosh
+  Hotspot profile autoconnect=no, `echo STA > /dev/wmtWifi` returns to client. Also set
+  the DHCP `Starlink` profile autoconnect=no so boot picks `Starlink 5G` (static
+  192.168.0.11). After the 4th reboot wlan0 = Starlink client, internet ok, power save on.
+- SSH: wifi `192.168.0.11`; USB gadget `10.15.19.82` (RNDIS, only while plugged to the server).
