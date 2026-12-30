@@ -306,3 +306,8 @@ hot spot is gone from the profile (top is now a plain `pixman_fill` ~10 %).
 - Do NOT `systemctl restart phosh` to apply CSS: the restart lands in the phosh.service crash loop
   (killed SIGHUP; BindsTo=android-service@hwcomposer).  Reboot instead.
 - User-level copy for reference: /home/droidian/.config/gtk-3.0/gtk.css (same rules).
+
+**CPU during the same drag** (measured 15:30, override active): phosh ~22-25 % of one core (was ~70 %:
+857 samples @400 Hz over 3 s), phoc ~46 % (18 % kernel raw_spin_unlock_irqrestore, ~20 %
+libGLES_mali, 2 % pthread_mutex), idle 0 %. Re-measured drag 59.1 fps (median 16.7 ms, max gap 30 ms),
+fling 59.0 fps — i.e. the 60 Hz cap.
