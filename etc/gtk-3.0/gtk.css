@@ -1,0 +1,13 @@
+/* Don't draw the GTK3 Adwaita scroll-overshoot radial gradients.
+ * On begonia (GTK 3.24.17, Adwaita) `scrolledwindow overshoot.*` uses
+ * -gtk-gradient(radial, center bottom, ...) which pixman rasterises on the
+ * CPU every scroll frame; it was ~60% of phosh's paint time in the app drawer
+ * (drag 44 -> 59 fps with this override).  Saved in the adaptation so it
+ * applies to every user through /etc/gtk-3.0/gtk.css.
+ */
+scrolledwindow overshoot.top,
+scrolledwindow overshoot.bottom,
+scrolledwindow overshoot.left,
+scrolledwindow overshoot.right {
+  background-image: none;
+}

@@ -268,3 +268,41 @@ userspace blob / health HAL is involved on Droidian.
   the DHCP `Starlink` profile autoconnect=no so boot picks `Starlink 5G` (static
   192.168.0.11). After the 4th reboot wlan0 = Starlink client, internet ok, power save on.
 - SSH: wifi `192.168.0.11`; USB gadget `10.15.19.82` (RNDIS, only while plugged to the server).
+
+## App-drawer / shell choppiness: GTK scroll-overshoot radial gradient (2026-12-30)
+
+**Symptom.** Scrolling the 26-app drawer measured ~38-45 fps slow drag, 46-59 fps fling
+(uprobe frame counter on begonia-shotsaver swaps); median frame gap 19-23 ms instead of 16.7.
+
+**Finding.**
+- `perf record -p $(pgrep phosh) -g --call-graph dwarf` during a 3 s drawer drag:
+  ~60 % of phosh samples inside `libpixman-1` in a double-precision loop (fsqrt/fmul/fadd).
+- gdb on that address: `cairo_fill -> pixman_image_composite32 -> ... -> gtk_container_propagate_draw`;
+  the cairo pattern type is **radial**, circles centre (0.5, 1.0) r1 ~0.6 ("center bottom"), and
+  the widget being drawn is a **GtkScrollbar** (checked the widget GType at each gradient fill).
+- That matches GTK 3.24.17 Adwaita CSS:
+  `scrolledwindow overshoot.bottom { background-image: -gtk-gradient(radial, center bottom, 0, center bottom, 0.5, ...); background-size: 100% 5%; }`
+  - the scroll "overshoot" shade, re-rasterised with pixman gradient code per scroll frame.
+- Counted with a gdb breakpoint on `cairo_fill` (pattern type > 1): idle 0, during a 2 s swipe
+  17 fills (15 radial + 2 linear).  After the override: 0 during the same swipe.
+
+**Fix** (in this repo: `etc/gtk-3.0/gtk.css`): give the overshoot sub-nodes
+`background-image: none`.  GTK3 reads /etc/gtk-3.0/gtk.css (and ~/.config/gtk-3.0/gtk.css)
+for every GTK3 app; phosh picks it up at start (it does NOT reload the file live).
+
+**Numbers (26 apps, schedutil, clean boot + loginctl unlock, PNG wallpaper):**
+
+| | drag | fling |
+|---|---|---|
+| before override | 44.0 fps, median 19.2 ms | 46.6 fps, median 17.2 ms |
+| after override  | 45.6 -> 58.6 fps, median 16.6-16.7 ms | 57.9-59.0 fps, median 16.6-16.7 ms |
+
+Median frame gap is now 16.6 ms = the 60 Hz vsync period; the earlier pixman radial-gradient
+hot spot is gone from the profile (top is now a plain `pixman_fill` ~10 %).
+
+**Related notes.**
+- The default wallpaper is an SVG (`desktop-background.xml` -> ceratopsian 1080x2160.svg);
+  switching to a plain PNG was worth ~5 fps on the drag (38.7 -> 44.0) but was not the cause.
+- Do NOT `systemctl restart phosh` to apply CSS: the restart lands in the phosh.service crash loop
+  (killed SIGHUP; BindsTo=android-service@hwcomposer).  Reboot instead.
+- User-level copy for reference: /home/droidian/.config/gtk-3.0/gtk.css (same rules).
