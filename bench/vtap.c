@@ -19,6 +19,6 @@ int main(int argc,char**argv){
     struct uinput_setup us; memset(&us,0,sizeof us); us.id.bustype=BUS_USB; us.id.vendor=0x1236; us.id.product=0x567a; strcpy(us.name,"virt-tap");
     ioctl(fd,UI_DEV_SETUP,&us); ioctl(fd,UI_DEV_CREATE); ms(800);
     emit(fd,EV_ABS,ABS_X,x); emit(fd,EV_ABS,ABS_Y,y); emit(fd,EV_KEY,BTN_TOUCH,1); emit(fd,EV_SYN,SYN_REPORT,0); ms(80);
-    emit(fd,EV_KEY,BTN_TOUCH,0); emit(fd,EV_SYN,SYN_REPORT,0); ms(200);
+    emit(fd,EV_KEY,BTN_TOUCH,0); emit(fd,EV_SYN,SYN_REPORT,0); ms(800);
     ioctl(fd,UI_DEV_DESTROY); close(fd); return 0;
 }

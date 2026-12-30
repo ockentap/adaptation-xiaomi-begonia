@@ -40,6 +40,7 @@ int main(int argc, char**argv){
         emit(fd, EV_KEY, BTN_TOUCH, 0); emit(fd, EV_SYN, SYN_REPORT, 0);
         ms(120);
     }
+    ms(800);
     ioctl(fd, UI_DEV_DESTROY); close(fd);
     return 0;
 }
