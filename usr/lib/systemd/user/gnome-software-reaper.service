@@ -1,0 +1,10 @@
+[Unit]
+Description=Kill GNOME Software 30 s after its window leaves the screen
+
+[Service]
+ExecStart=/usr/bin/gnome-software-reaper.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
