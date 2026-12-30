@@ -80,7 +80,7 @@ static void reg_remove(void *d, struct wl_registry *reg, uint32_t name) {}
 
 static const struct wl_registry_listener reg_listener = { .global = reg_global, .global_remove = reg_remove };
 
-int main(void) {
+int main(int argc, char **argv) {
     struct wl_display *dpy = wl_display_connect(NULL);
     if (!dpy) { fprintf(stderr, "no wayland display\n"); return 1; }
     struct wl_registry *reg = wl_display_get_registry(dpy);
@@ -89,6 +89,15 @@ int main(void) {
     wl_display_roundtrip(dpy);
     if (!mgr) { fprintf(stderr, "no foreign-toplevel-manager\n"); return 2; }
     for (int i = 0; i < 4; i++) wl_display_roundtrip(dpy);
+    if (argc > 2 && strcmp(argv[1], "close") == 0) {
+        for (int i = 0; i < nrows; i++) {
+            struct row *r = &rows[i];
+            if (strcmp(r->app_id, argv[2]) == 0)
+                zwlr_foreign_toplevel_handle_v1_close(r->h);
+        }
+        wl_display_roundtrip(dpy);
+        return 0;
+    }
     for (int i = 0; i < nrows; i++) {
         struct row *r = &rows[i];
         if (!r->app_id[0]) continue;
